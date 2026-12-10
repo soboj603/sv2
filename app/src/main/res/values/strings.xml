@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">Maya</string>
+    <string name="app_subtitle">3D AI Companion</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_scan">Scan</string>
+    <string name="nav_voice">Voice</string>
+    <string name="nav_yaadein">Yaadein</string>
+    <string name="nav_chat">Chat</string>
+    <string name="free_mode_title">Free Mode</string>
+    <string name="activate_license">Activate</string>
+    <string name="pro_active_title">Maya Pro Active</string>
+    <string name="weather_label">Weather</string>
+    <string name="date_label">Today</string>
+    <string name="mood_label">Mood</string>
+    <string name="weather_unavailable">Unavailable</string>
+    <string name="weather_tap_retry">Tap to sync</string>
+    <string name="cd_open_menu">Open navigation drawer</string>
+    <string name="cd_notifications">Open notifications</string>
+    <string name="cd_voice_mic">Activate Maya voice assistant</string>
+    <string name="cd_maya_character">Maya 3D AI Character</string>
+</resources>

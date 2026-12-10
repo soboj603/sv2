@@ -1,0 +1,6 @@
+{
+  "name": "Maya",
+  "description": "Premium 3D AI Assistant Android application with voice conversation, Yaadein memory system, camera scanning, and modular character architecture.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

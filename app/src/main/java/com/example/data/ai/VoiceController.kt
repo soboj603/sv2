@@ -1,0 +1,283 @@
+package com.example.data.ai
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Log
+import com.example.data.local.AssistantLanguage
+import com.example.data.local.VoiceGender
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.sin
+
+class VoiceController(context: Context) {
+
+    companion object {
+        private const val TAG = "VoiceController"
+    }
+
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var lipSyncJob: Job? = null
+
+    private var speechRecognizer: SpeechRecognizer? = null
+
+    private val _isSpeaking = MutableStateFlow(false)
+    val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
+
+    private val _speechEnergy = MutableStateFlow(0f)
+    val speechEnergy: StateFlow<Float> = _speechEnergy.asStateFlow()
+
+    private val _isListening = MutableStateFlow(false)
+    val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
+
+    private val _listeningEnergy = MutableStateFlow(0f)
+    val listeningEnergy: StateFlow<Float> = _listeningEnergy.asStateFlow()
+
+    private val _partialTranscript = MutableStateFlow("")
+    val partialTranscript: StateFlow<String> = _partialTranscript.asStateFlow()
+
+    private val _voiceError = MutableStateFlow<String?>(null)
+    val voiceError: StateFlow<String?> = _voiceError.asStateFlow()
+
+    init {
+        initTts()
+    }
+
+    private fun initTts() {
+        tts = TextToSpeech(appContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                ttsReady = true
+                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        _isSpeaking.value = true
+                        startLipSyncEnvelope()
+                    }
+
+                    override fun onDone(utteranceId: String?) {
+                        stopLipSyncEnvelope()
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        stopLipSyncEnvelope()
+                    }
+
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        stopLipSyncEnvelope()
+                    }
+                })
+            } else {
+                Log.w(TAG, "TextToSpeech init failed with status $status")
+            }
+        }
+    }
+
+    private fun startLipSyncEnvelope() {
+        lipSyncJob?.cancel()
+        lipSyncJob = scope.launch {
+            var t = 0f
+            while (isActive && _isSpeaking.value) {
+                // Multi-harmonic speech cadence envelope driving Maya's 3D lip-sync mouth rig
+                val syllable = abs(sin(t * 7.2f)) * 0.55f + abs(sin(t * 13.7f)) * 0.35f + 0.1f
+                _speechEnergy.value = syllable.coerceIn(0.12f, 1f)
+                t += 0.045f
+                delay(45L)
+            }
+            _speechEnergy.value = 0f
+        }
+    }
+
+    private fun stopLipSyncEnvelope() {
+        lipSyncJob?.cancel()
+        _isSpeaking.value = false
+        _speechEnergy.value = 0f
+    }
+
+    fun speak(
+        text: String,
+        language: AssistantLanguage,
+        gender: VoiceGender,
+        pitch: Float,
+        speed: Float
+    ) {
+        val cleanText = text.replace(Regex("[*#`_]"), " ").trim()
+        if (cleanText.isEmpty() || !ttsReady) return
+
+        val hasBengali = cleanText.any { it in '\u0980'..'\u09FF' }
+        val targetLocale = when {
+            hasBengali || language == AssistantLanguage.BENGALI -> Locale.forLanguageTag("bn-BD")
+            else -> Locale.US
+        }
+
+        val langResult = tts?.setLanguage(targetLocale)
+        if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+            if (hasBengali) {
+                val bnIn = Locale.forLanguageTag("bn-IN")
+                val fallbackRes = tts?.setLanguage(bnIn)
+                if (fallbackRes == TextToSpeech.LANG_MISSING_DATA || fallbackRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts?.setLanguage(Locale.US)
+                }
+            } else {
+                tts?.setLanguage(Locale.US)
+            }
+        }
+
+        // Apply Female / Male voice profile & pitch
+        val adjustedPitch = when (gender) {
+            VoiceGender.FEMALE -> pitch.coerceIn(0.85f, 1.35f)
+            VoiceGender.MALE -> (pitch * 0.78f).coerceIn(0.6f, 1.0f)
+        }
+        tts?.setPitch(adjustedPitch)
+        tts?.setSpeechRate(speed.coerceIn(0.65f, 1.5f))
+
+        // Select matching local voice if available on device
+        tts?.voices?.firstOrNull { voice ->
+            voice.locale.language == targetLocale.language &&
+                (if (gender == VoiceGender.FEMALE) voice.name.contains("female", true) || voice.name.contains("-f-", true)
+                else voice.name.contains("male", true) || voice.name.contains("-m-", true))
+        }?.let { matchedVoice ->
+            tts?.voice = matchedVoice
+        }
+
+        val utteranceId = UUID.randomUUID().toString()
+        tts?.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+    }
+
+    fun stopSpeaking() {
+        tts?.stop()
+        stopLipSyncEnvelope()
+    }
+
+    fun isSpeechRecognitionAvailable(): Boolean {
+        return SpeechRecognizer.isRecognitionAvailable(appContext)
+    }
+
+    fun startListening(
+        language: AssistantLanguage,
+        onResult: (String) -> Unit
+    ) {
+        _voiceError.value = null
+        stopSpeaking()
+
+        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+            _voiceError.value = "Speech recognition service is not available on this device. Please type your message."
+            return
+        }
+
+        try {
+            speechRecognizer?.destroy()
+            val recognizer = SpeechRecognizer.createSpeechRecognizer(appContext)
+            speechRecognizer = recognizer
+
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    _isListening.value = true
+                    _partialTranscript.value = ""
+                }
+
+                override fun onBeginningOfSpeech() {}
+
+                override fun onRmsChanged(rmsdB: Float) {
+                    // Map mic dB (-2..12) to 0..1 listening energy for Maya's 3D aura
+                    val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                    _listeningEnergy.value = normalized
+                }
+
+                override fun onBufferReceived(buffer: ByteArray?) {}
+
+                override fun onEndOfSpeech() {
+                    _isListening.value = false
+                    _listeningEnergy.value = 0f
+                }
+
+                override fun onError(error: Int) {
+                    _isListening.value = false
+                    _listeningEnergy.value = 0f
+                    _voiceError.value = when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH -> "No speech detected. Please try speaking again."
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Listening timed out. Tap mic to try again."
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required."
+                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                            "Network error during voice recognition."
+                        else -> "Voice recognition unavailable (code $error)."
+                    }
+                }
+
+                override fun onResults(results: Bundle?) {
+                    _isListening.value = false
+                    _listeningEnergy.value = 0f
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val spoken = matches?.firstOrNull()?.trim().orEmpty()
+                    _partialTranscript.value = spoken
+                    if (spoken.isNotEmpty()) {
+                        onResult(spoken)
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val partial = matches?.firstOrNull()?.trim().orEmpty()
+                    if (partial.isNotEmpty()) {
+                        _partialTranscript.value = partial
+                    }
+                }
+
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.localeTag)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            }
+            recognizer.startListening(intent)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start SpeechRecognizer", e)
+            _isListening.value = false
+            _voiceError.value = e.localizedMessage ?: "Unable to start microphone."
+        }
+    }
+
+    fun stopListening() {
+        try {
+            speechRecognizer?.stopListening()
+        } catch (_: Exception) {
+        }
+        _isListening.value = false
+        _listeningEnergy.value = 0f
+    }
+
+    fun clearError() {
+        _voiceError.value = null
+    }
+
+    fun release() {
+        stopLipSyncEnvelope()
+        tts?.shutdown()
+        speechRecognizer?.destroy()
+    }
+}
