@@ -33,17 +33,27 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+import com.example.automation.AutomationProposal
+import com.example.automation.MayaAutomationEngine
+import com.example.data.ai.ScanMode
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.onEach
+
 sealed interface AiChatUiState {
     data object Idle : AiChatUiState
     data object Thinking : AiChatUiState
     data class Streaming(val partialReply: String) : AiChatUiState
-    data class Error(val message: String) : AiChatUiState
+    data class Error(val message: String, val canRetry: Boolean = false) : AiChatUiState
 }
 
 sealed interface ScanUiState {
     data object Idle : ScanUiState
     data object Analyzing : ScanUiState
-    data class Success(val scan: ScanHistoryEntity, val insights: List<String>) : ScanUiState
+    data class Success(
+        val scan: ScanHistoryEntity,
+        val insights: List<String>,
+        val barcodeValue: String = ""
+    ) : ScanUiState
     data class Error(val message: String) : ScanUiState
 }
 
@@ -81,6 +91,16 @@ class MayaViewModel(private val container: AppContainer) : ViewModel() {
     private val _isVoiceProcessing = MutableStateFlow(false)
     private val _inPlaceVoiceError = MutableStateFlow<String?>(null)
     val inPlaceVoiceError: StateFlow<String?> = _inPlaceVoiceError.asStateFlow()
+
+    private val _pendingAutomation = MutableStateFlow<AutomationProposal?>(null)
+    val pendingAutomation: StateFlow<AutomationProposal?> = _pendingAutomation.asStateFlow()
+
+    private val _pendingNavigationRoute = MutableStateFlow<String?>(null)
+    val pendingNavigationRoute: StateFlow<String?> = _pendingNavigationRoute.asStateFlow()
+
+    private var activeChatJob: Job? = null
+    private var lastSubmittedPrompt: String? = null
+    private var lastSubmittedFromVoice: Boolean = false
 
     private val _memoryQuery = MutableStateFlow("")
     val memoryQuery: StateFlow<String> = _memoryQuery.asStateFlow()
@@ -151,6 +171,11 @@ class MayaViewModel(private val container: AppContainer) : ViewModel() {
             repo.seedInitialDataIfEmpty()
             refreshWeather()
         }
+        viewModelScope.launch {
+            settings.collect { cfg ->
+                voiceController.updateVadSensitivity(cfg.vadSensitivity)
+            }
+        }
     }
 
     fun refreshWeather() {
@@ -178,8 +203,17 @@ class MayaViewModel(private val container: AppContainer) : ViewModel() {
         when (micVoiceUiState.value) {
             MicVoiceUiState.IDLE -> startInPlaceVoiceListening()
             MicVoiceUiState.LISTENING -> voiceController.stopListening()
-            MicVoiceUiState.PROCESSING -> { /* Wait for active inference or let user cancel via stop */ }
+            MicVoiceUiState.PROCESSING -> cancelActiveProcessing()
             MicVoiceUiState.SPEAKING -> voiceController.stopSpeaking()
+        }
+    }
+
+    fun cancelActiveProcessing() {
+        activeChatJob?.cancel()
+        activeChatJob = null
+        _isVoiceProcessing.value = false
+        if (_chatUiState.value is AiChatUiState.Thinking || _chatUiState.value is AiChatUiState.Streaming) {
+            _chatUiState.value = AiChatUiState.Idle
         }
     }
 
@@ -188,19 +222,67 @@ class MayaViewModel(private val container: AppContainer) : ViewModel() {
         val currentLang = settings.value.language
         voiceController.startListening(currentLang) { spokenText ->
             _isVoiceProcessing.value = true
-            sendMessageInternal(spokenText, fromVoice = true)
+            sendMessageInternal(spokenText, fromVoice = true, appendUserMessage = true)
         }
     }
 
     fun clearVoiceError() {
         _inPlaceVoiceError.value = null
         voiceController.clearError()
+        if (_chatUiState.value is AiChatUiState.Error) {
+            _chatUiState.value = AiChatUiState.Idle
+        }
     }
 
     fun sendChatMessage(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
-        sendMessageInternal(trimmed, fromVoice = false)
+        sendMessageInternal(trimmed, fromVoice = false, appendUserMessage = true)
+    }
+
+    fun retryLastMessage() {
+        val prompt = lastSubmittedPrompt ?: return
+        sendMessageInternal(prompt, fromVoice = lastSubmittedFromVoice, appendUserMessage = false)
+    }
+
+    fun speakMessage(text: String) {
+        val cfg = settings.value
+        voiceController.speak(text, cfg.language, cfg.voiceGender, cfg.voicePitch, cfg.voiceSpeed)
+    }
+
+    fun proposeAutomation(proposal: AutomationProposal) {
+        if (!proposal.requiresConfirmation && proposal is AutomationProposal.NavigateRoute) {
+            _pendingNavigationRoute.value = proposal.route
+        } else {
+            _pendingAutomation.value = proposal
+        }
+    }
+
+    fun dismissAutomationProposal() {
+        _pendingAutomation.value = null
+    }
+
+    fun consumePendingNavigationRoute() {
+        _pendingNavigationRoute.value = null
+    }
+
+    fun confirmAutomationProposal(context: android.content.Context) {
+        val proposal = _pendingAutomation.value ?: return
+        _pendingAutomation.value = null
+        when (proposal) {
+            is AutomationProposal.NavigateRoute -> {
+                _pendingNavigationRoute.value = proposal.route
+            }
+            is AutomationProposal.ExecuteWorkflow -> {
+                runLearnedTask(proposal.task)
+            }
+            is AutomationProposal.OpenExternalIntent -> {
+                val res = MayaAutomationEngine.executeExternalIntent(context, proposal)
+                res.onFailure { err ->
+                    _inPlaceVoiceError.value = err.localizedMessage ?: "Unable to launch app."
+                }
+            }
+        }
     }
 
     fun attachAndAnalyzeImageFromHome(bitmap: Bitmap, label: String) {
@@ -252,14 +334,39 @@ class MayaViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    private fun sendMessageInternal(userText: String, fromVoice: Boolean) {
+    private fun sendMessageInternal(
+        userText: String,
+        fromVoice: Boolean,
+        appendUserMessage: Boolean = true
+    ) {
         val cfg = settings.value
+        lastSubmittedPrompt = userText
+        lastSubmittedFromVoice = fromVoice
 
-        viewModelScope.launch {
-            val detectedLang = ai.detectLanguageCode(userText, cfg.language)
-            repo.addChatMessage(
-                ChatMessageEntity(role = "user", text = userText, languageCode = detectedLang)
-            )
+        activeChatJob?.cancel()
+        activeChatJob = viewModelScope.launch {
+            val detectedLang = if (cfg.autoLanguageSwitch) {
+                ai.detectLanguageCode(userText, cfg.language)
+            } else {
+                cfg.language.code
+            }
+            if (appendUserMessage) {
+                repo.addChatMessage(
+                    ChatMessageEntity(role = "user", text = userText, languageCode = detectedLang)
+                )
+            }
+
+            if (cfg.automationAutoRun) {
+                val proposal = MayaAutomationEngine.detectAutomationProposal(userText, learnedTasks.value)
+                if (proposal != null) {
+                    if (proposal is AutomationProposal.NavigateRoute && !proposal.requiresConfirmation) {
+                        _pendingNavigationRoute.value = proposal.route
+                    } else {
+                        _pendingAutomation.value = proposal
+                    }
+                }
+            }
+
             _chatUiState.value = AiChatUiState.Thinking
 
             try {
@@ -324,7 +431,7 @@ class MayaViewModel(private val container: AppContainer) : ViewModel() {
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Chat timed out", e)
                 val err = "Response timed out. Please check your connection and try again."
-                _chatUiState.value = AiChatUiState.Error(err)
+                _chatUiState.value = AiChatUiState.Error(err, canRetry = true)
                 _isVoiceProcessing.value = false
                 if (fromVoice) _inPlaceVoiceError.value = err
             } catch (e: CancellationException) {
@@ -333,7 +440,7 @@ class MayaViewModel(private val container: AppContainer) : ViewModel() {
             } catch (e: Exception) {
                 Log.e(TAG, "Chat inference failed", e)
                 val err = e.localizedMessage ?: "AI service error."
-                _chatUiState.value = AiChatUiState.Error(err)
+                _chatUiState.value = AiChatUiState.Error(err, canRetry = true)
                 _isVoiceProcessing.value = false
                 if (fromVoice) _inPlaceVoiceError.value = err
             }
@@ -467,12 +574,21 @@ class MayaViewModel(private val container: AppContainer) : ViewModel() {
         _taskExecutionOutput.value = null
     }
 
-    // Scan & OCR Analysis
-    fun analyzeBitmap(bitmap: Bitmap, imageUriLabel: String, question: String?) {
+    fun clearTaskHistory() {
+        viewModelScope.launch { repo.clearTaskHistory() }
+    }
+
+    // Scan & OCR / Barcode Analysis
+    fun analyzeBitmap(
+        bitmap: Bitmap,
+        imageUriLabel: String,
+        question: String?,
+        scanMode: ScanMode = ScanMode.SMART_VISION
+    ) {
         viewModelScope.launch {
             _scanUiState.value = ScanUiState.Analyzing
             try {
-                val res = ai.analyzeScannedImage(bitmap, question)
+                val res = ai.analyzeScannedImage(bitmap, question, scanMode)
                 val entity = ScanHistoryEntity(
                     imageUri = imageUriLabel,
                     detectedType = res.detectedType,
@@ -481,7 +597,7 @@ class MayaViewModel(private val container: AppContainer) : ViewModel() {
                     aiSummary = res.summary
                 )
                 repo.saveScan(entity)
-                _scanUiState.value = ScanUiState.Success(entity, res.keyInsights)
+                _scanUiState.value = ScanUiState.Success(entity, res.keyInsights, res.barcodeValue)
             } catch (e: TimeoutCancellationException) {
                 _scanUiState.value = ScanUiState.Error("Image analysis timed out. Please try again.")
             } catch (e: CancellationException) {
@@ -541,6 +657,19 @@ class MayaViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { prefs.setRenderConfig(config) }
     fun setDeveloperAndAutomation(devOverlay: Boolean, autoRun: Boolean) =
         viewModelScope.launch { prefs.setDeveloperAndAutomation(devOverlay, autoRun) }
+    fun setSpeechProcessing(
+        noiseSuppression: Boolean,
+        echoCancellation: Boolean,
+        vadSensitivity: Float,
+        autoLanguageSwitch: Boolean
+    ) = viewModelScope.launch {
+        prefs.setSpeechProcessingConfig(noiseSuppression, echoCancellation, vadSensitivity, autoLanguageSwitch)
+    }
+
+    fun testVoicePreview() {
+        val cfg = settings.value
+        voiceController.testVoicePreview(cfg.language, cfg.voiceGender, cfg.voicePitch, cfg.voiceSpeed)
+    }
 
     suspend fun activateLicense(code: String): Boolean = prefs.activateLicense(code)
 

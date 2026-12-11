@@ -109,7 +109,7 @@ fun MayaRulesScreen(
                             Switch(
                                 checked = rule.isEnabled,
                                 onCheckedChange = { onToggleRule(rule) },
-                                colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF03102B), checkedTrackColor = mayaColors.cyanGlow)
+                                colors = SwitchDefaults.colors(checkedThumbColor = mayaColors.onAccent, checkedTrackColor = mayaColors.cyanGlow)
                             )
                             IconButton(onClick = { onDeleteRule(rule.id) }) {
                                 Icon(Icons.Filled.Delete, contentDescription = "Delete rule", tint = mayaColors.textMuted)

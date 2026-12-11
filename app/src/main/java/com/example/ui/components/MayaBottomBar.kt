@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,8 +64,8 @@ import com.example.ui.MicVoiceUiState
 import com.example.ui.theme.LocalMayaColors
 
 /**
- * Fixed 5-position bottom navigation bar:
- * 1. Home | 2. Scan | 3. Central Glowing Microphone (action, not a tab) | 4. Yaadein | 5. Chat
+ * Permanent 5-position floating bottom navigation dock:
+ * 1. Home | 2. Scan | 3. Central Microphone Action | 4. Yaadein | 5. Chat
  */
 @Composable
 fun MayaBottomBar(
@@ -87,28 +86,32 @@ fun MayaBottomBar(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
-        // Glassmorphic pill dock
+        // Floating Pearl White / Midnight Blue glass pill dock
         Row(
             modifier = Modifier
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
                 .height(68.dp)
                 .shadow(
-                    elevation = 16.dp,
+                    elevation = if (mayaColors.isLight) 16.dp else 16.dp,
                     shape = RoundedCornerShape(30.dp),
-                    ambientColor = mayaColors.cyanGlow.copy(alpha = 0.25f),
-                    spotColor = mayaColors.cobaltAccent.copy(alpha = 0.45f)
+                    ambientColor = mayaColors.shadowAmbient,
+                    spotColor = mayaColors.shadowSpot
                 )
                 .clip(RoundedCornerShape(30.dp))
                 .background(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xE60D2150),
-                            Color(0xF2071333)
+                            mayaColors.dockFillTop,
+                            mayaColors.dockFillBottom
                         )
                     )
                 )
-                .border(1.dp, mayaColors.glassBorder, RoundedCornerShape(30.dp))
+                .border(
+                    width = 1.dp,
+                    color = if (mayaColors.isLight) Color.White else mayaColors.glassBorder,
+                    shape = RoundedCornerShape(30.dp)
+                )
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
@@ -132,7 +135,7 @@ fun MayaBottomBar(
                 modifier = Modifier.weight(1f)
             )
 
-            // Spacer slot reserved for elevated central microphone action button
+            // Reserved center slot for the elevated circular microphone action
             Spacer(modifier = Modifier.weight(1f))
 
             BottomNavItem(
@@ -155,7 +158,7 @@ fun MayaBottomBar(
             )
         }
 
-        // Elevated Central Glowing Microphone Action Button (position 3)
+        // Elevated Central Microphone Action Button (position 3)
         CentralMicrophoneButton(
             micVoiceState = micVoiceState,
             energy = maxOf(listeningEnergy, speechEnergy),
@@ -211,39 +214,51 @@ private fun CentralMicrophoneButton(
         if (micVoiceState == MicVoiceUiState.LISTENING || micVoiceState == MicVoiceUiState.SPEAKING) {
             Box(
                 modifier = Modifier
-                    .size(72.dp)
+                    .size(76.dp)
                     .scale(pulseFactor)
                     .clip(CircleShape)
-                    .background(mayaColors.cyanGlow.copy(alpha = 0.26f))
-                    .border(1.5.dp, mayaColors.cyanGlow.copy(alpha = 0.7f), CircleShape)
+                    .background(mayaColors.cyanGlow.copy(alpha = 0.24f))
+                    .border(1.5.dp, mayaColors.cyanGlow.copy(alpha = 0.72f), CircleShape)
             )
         }
 
         Box(
             modifier = Modifier
                 .scale(animatedScale)
-                .size(66.dp)
+                .size(68.dp)
                 .minimumInteractiveComponentSize()
                 .testTag("nav_voice_mic")
                 .semantics { contentDescription = stateDesc }
                 .shadow(
-                    elevation = if (micVoiceState == MicVoiceUiState.IDLE) 20.dp else 28.dp,
+                    elevation = if (micVoiceState == MicVoiceUiState.IDLE) 18.dp else 24.dp,
                     shape = CircleShape,
-                    ambientColor = mayaColors.cyanGlow,
-                    spotColor = mayaColors.cyanGlow
+                    ambientColor = mayaColors.cyanGlow.copy(alpha = 0.55f),
+                    spotColor = mayaColors.cobaltAccent.copy(alpha = 0.55f)
                 )
                 .clip(CircleShape)
                 .background(
                     brush = when (micVoiceState) {
-                        MicVoiceUiState.IDLE -> Brush.radialGradient(
-                            colors = listOf(Color(0xFFFFFFFF), Color(0xFFD6F9FF), mayaColors.cyanGlow)
-                        )
+                        MicVoiceUiState.IDLE -> if (mayaColors.isLight) {
+                            Brush.radialGradient(
+                                colors = listOf(Color(0xFFFFFFFF), Color(0xFFD9F5FF), mayaColors.cyanGlow)
+                            )
+                        } else {
+                            Brush.radialGradient(
+                                colors = listOf(Color(0xFFFFFFFF), Color(0xFFD6F9FF), mayaColors.cyanGlow)
+                            )
+                        }
                         MicVoiceUiState.LISTENING -> Brush.radialGradient(
                             colors = listOf(Color(0xFF9DFBFF), mayaColors.cyanGlow, mayaColors.electricBlue)
                         )
-                        MicVoiceUiState.PROCESSING -> Brush.radialGradient(
-                            colors = listOf(Color(0xFF15377A), Color(0xFF0A1D4D))
-                        )
+                        MicVoiceUiState.PROCESSING -> if (mayaColors.isLight) {
+                            Brush.radialGradient(
+                                colors = listOf(Color(0xFFF3F8FF), Color(0xFFDBEAFE), mayaColors.electricBlue)
+                            )
+                        } else {
+                            Brush.radialGradient(
+                                colors = listOf(Color(0xFF15377A), Color(0xFF0A1D4D))
+                            )
+                        }
                         MicVoiceUiState.SPEAKING -> Brush.radialGradient(
                             colors = listOf(Color(0xFFD9FCFF), mayaColors.cyanGlow, mayaColors.cobaltAccent)
                         )
@@ -251,9 +266,11 @@ private fun CentralMicrophoneButton(
                 )
                 .border(
                     width = 3.dp,
-                    brush = Brush.linearGradient(
-                        colors = listOf(mayaColors.cyanGlow, mayaColors.cobaltAccent)
-                    ),
+                    brush = if (mayaColors.isLight) {
+                        Brush.linearGradient(colors = listOf(Color.White, mayaColors.cyanGlow))
+                    } else {
+                        Brush.linearGradient(colors = listOf(mayaColors.cyanGlow, mayaColors.cobaltAccent))
+                    },
                     shape = CircleShape
                 )
                 .clickable(onClick = onClick),
@@ -264,7 +281,7 @@ private fun CentralMicrophoneButton(
                     Icon(
                         imageVector = Icons.Filled.Mic,
                         contentDescription = null,
-                        tint = Color(0xFF0A39A6),
+                        tint = mayaColors.cobaltAccent,
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -272,29 +289,24 @@ private fun CentralMicrophoneButton(
                     Icon(
                         imageVector = Icons.Filled.Mic,
                         contentDescription = null,
-                        tint = Color(0xFF02112B),
+                        tint = if (mayaColors.isLight) Color.White else Color(0xFF02112B),
                         modifier = Modifier.size(32.dp)
                     )
                 }
                 MicVoiceUiState.PROCESSING -> {
                     CircularProgressIndicator(
                         modifier = Modifier.size(28.dp),
-                        color = mayaColors.cyanGlow,
+                        color = if (mayaColors.isLight) mayaColors.cobaltAccent else mayaColors.cyanGlow,
                         strokeWidth = 3.dp
                     )
                 }
                 MicVoiceUiState.SPEAKING -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.GraphicEq,
-                            contentDescription = null,
-                            tint = Color(0xFF02112B),
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.GraphicEq,
+                        contentDescription = null,
+                        tint = if (mayaColors.isLight) Color.White else Color(0xFF02112B),
+                        modifier = Modifier.size(30.dp)
+                    )
                 }
             }
         }
@@ -318,7 +330,11 @@ private fun BottomNavItem(
         label = "nav_item_scale"
     )
     val contentTint by animateColorAsState(
-        targetValue = if (selected) Color(0xFF041333) else mayaColors.textSecondary,
+        targetValue = if (selected) {
+            if (mayaColors.isLight) Color.White else Color(0xFF041333)
+        } else {
+            if (mayaColors.isLight) mayaColors.textPrimary.copy(alpha = 0.72f) else mayaColors.textSecondary
+        },
         label = "nav_item_tint"
     )
 
@@ -332,7 +348,12 @@ private fun BottomNavItem(
             .then(
                 if (selected) {
                     Modifier
-                        .shadow(10.dp, RoundedCornerShape(20.dp), spotColor = mayaColors.cyanGlow)
+                        .shadow(
+                            elevation = 8.dp,
+                            shape = RoundedCornerShape(20.dp),
+                            ambientColor = mayaColors.cyanGlow.copy(alpha = 0.35f),
+                            spotColor = mayaColors.electricBlue.copy(alpha = 0.45f)
+                        )
                         .background(
                             brush = Brush.verticalGradient(
                                 colors = listOf(mayaColors.cyanGlow, mayaColors.electricBlue)
@@ -345,7 +366,7 @@ private fun BottomNavItem(
             )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = null,
+                indication = androidx.compose.material3.ripple(bounded = true),
                 onClick = onClick
             ),
         contentAlignment = Alignment.Center

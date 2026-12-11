@@ -46,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +61,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,9 +74,8 @@ import com.example.data.local.MayaSettingsState
 import com.example.data.weather.WeatherState
 import com.example.ui.components.MayaCircleIconButton
 import com.example.ui.components.MayaGlassCard
+import com.example.ui.components.MayaSoftAccentBadge
 import com.example.ui.theme.LocalMayaColors
-import com.example.ui.theme.PinkHeart
-import com.example.ui.theme.WarmAmber
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -116,9 +119,19 @@ fun HomeScreen(
         }
     }
 
-    val now = remember { Date() }
-    val dayNumber = remember { SimpleDateFormat("dd", Locale.getDefault()).format(now) }
-    val dayMonth = remember { SimpleDateFormat("EEE, MMM", Locale.getDefault()).format(now) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var now by remember { mutableStateOf(Date()) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                now = Date()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val dayNumber = remember(now) { SimpleDateFormat("dd", Locale.getDefault()).format(now) }
+    val dayMonth = remember(now) { SimpleDateFormat("EEE, MMM", Locale.getDefault()).format(now) }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -148,12 +161,24 @@ fun HomeScreen(
                         testTag = "home_menu_button"
                     )
                     Spacer(Modifier.width(14.dp))
-                    Text(
-                        text = "Maya",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = mayaColors.textPrimary,
-                        modifier = Modifier.testTag("home_title")
-                    )
+                    Column {
+                        Text(
+                            text = "Maya",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = mayaColors.textPrimary,
+                            modifier = Modifier.testTag("home_title")
+                        )
+                        if (characterState == CharacterAnimationState.LISTENING ||
+                            characterState == CharacterAnimationState.THINKING ||
+                            characterState == CharacterAnimationState.SPEAKING
+                        ) {
+                            Text(
+                                text = "${characterState.label}...",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = mayaColors.cyanGlow
+                            )
+                        }
+                    }
                 }
 
                 MayaCircleIconButton(
@@ -194,14 +219,14 @@ fun HomeScreen(
                     .padding(bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Weather Card
+                // Weather Card (Blue Accent #3997F5)
                 MayaGlassCard(
                     modifier = Modifier
                         .weight(1f)
-                        .height(104.dp)
+                        .height(112.dp)
                         .testTag("home_weather_card"),
-                    shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(12.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
                     onClick = {
                         if (weatherState is WeatherState.Unavailable && weatherState.requiresLocationPermission) {
                             locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -215,17 +240,20 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (weatherState is WeatherState.Available) {
+                            MayaSoftAccentBadge(
+                                icon = if (weatherState is WeatherState.Available) {
                                     Icons.Filled.WbSunny
                                 } else {
                                     Icons.Filled.CloudOff
                                 },
-                                contentDescription = "Weather",
-                                tint = if (weatherState is WeatherState.Available) WarmAmber else mayaColors.textMuted,
-                                modifier = Modifier.size(16.dp)
+                                accentColor = if (weatherState is WeatherState.Available) {
+                                    mayaColors.weatherAccent
+                                } else {
+                                    mayaColors.textMuted
+                                },
+                                contentDescription = "Weather"
                             )
-                            Spacer(Modifier.width(5.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "Weather",
                                 style = MaterialTheme.typography.labelMedium,
@@ -244,7 +272,7 @@ fun HomeScreen(
                                 Text(
                                     text = "Syncing...",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = mayaColors.cyanGlow
+                                    color = mayaColors.weatherAccent
                                 )
                             }
                             is WeatherState.Available -> {
@@ -256,7 +284,7 @@ fun HomeScreen(
                                 Text(
                                     text = weatherState.condition,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = mayaColors.cyanGlow,
+                                    color = mayaColors.weatherAccent,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -271,7 +299,7 @@ fun HomeScreen(
                                 Text(
                                     text = if (weatherState.requiresLocationPermission) "Grant location" else "Tap to retry",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = mayaColors.cyanGlow,
+                                    color = mayaColors.weatherAccent,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -280,27 +308,26 @@ fun HomeScreen(
                     }
                 }
 
-                // Date Card
+                // Today / Calendar Card (Cyan Accent #19BFFF)
                 MayaGlassCard(
                     modifier = Modifier
                         .weight(1f)
-                        .height(104.dp)
+                        .height(112.dp)
                         .testTag("home_date_card"),
-                    shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(12.dp)
+                    shape = RoundedCornerShape(22.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp)
                 ) {
                     Column(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.CalendarToday,
-                                contentDescription = "Date",
-                                tint = mayaColors.cyanGlow,
-                                modifier = Modifier.size(15.dp)
+                            MayaSoftAccentBadge(
+                                icon = Icons.Filled.CalendarToday,
+                                accentColor = mayaColors.dateAccent,
+                                contentDescription = "Date"
                             )
-                            Spacer(Modifier.width(5.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "Today",
                                 style = MaterialTheme.typography.labelMedium,
@@ -315,20 +342,20 @@ fun HomeScreen(
                         Text(
                             text = dayMonth,
                             style = MaterialTheme.typography.labelSmall,
-                            color = mayaColors.cyanGlow,
+                            color = mayaColors.dateAccent,
                             maxLines = 1
                         )
                     }
                 }
 
-                // Mood Card
+                // Mood Card (Soft Pink Accent #F46BAA)
                 MayaGlassCard(
                     modifier = Modifier
                         .weight(1f)
-                        .height(104.dp)
+                        .height(112.dp)
                         .testTag("home_mood_card"),
-                    shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(12.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
                     onClick = onCycleMood
                 ) {
                     Column(
@@ -336,13 +363,12 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.Favorite,
-                                contentDescription = "Mood",
-                                tint = PinkHeart,
-                                modifier = Modifier.size(16.dp)
+                            MayaSoftAccentBadge(
+                                icon = Icons.Filled.Favorite,
+                                accentColor = mayaColors.moodAccent,
+                                contentDescription = "Mood"
                             )
-                            Spacer(Modifier.width(5.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "Mood",
                                 style = MaterialTheme.typography.labelMedium,
@@ -358,7 +384,7 @@ fun HomeScreen(
                         Text(
                             text = settings.currentMood.tagline,
                             style = MaterialTheme.typography.labelSmall,
-                            color = mayaColors.cyanGlow,
+                            color = mayaColors.moodAccent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -402,24 +428,28 @@ private fun HomeChatInputBar(
 
     Row(
         modifier = modifier
-            .height(54.dp)
+            .height(56.dp)
             .testTag("home_chat_input_bar")
             .shadow(
-                elevation = 12.dp,
-                shape = RoundedCornerShape(27.dp),
-                ambientColor = mayaColors.cyanGlow.copy(alpha = 0.22f),
-                spotColor = mayaColors.cobaltAccent.copy(alpha = 0.35f)
+                elevation = if (mayaColors.isLight) 12.dp else 12.dp,
+                shape = RoundedCornerShape(28.dp),
+                ambientColor = mayaColors.shadowAmbient,
+                spotColor = mayaColors.shadowSpot
             )
-            .clip(RoundedCornerShape(27.dp))
+            .clip(RoundedCornerShape(28.dp))
             .background(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xD90E2352),
-                        Color(0xE6081538)
+                        mayaColors.inputBarTop,
+                        mayaColors.inputBarBottom
                     )
                 )
             )
-            .border(1.dp, mayaColors.glassBorder, RoundedCornerShape(27.dp))
+            .border(
+                width = 1.dp,
+                color = if (mayaColors.isLight) Color.White else mayaColors.glassBorder,
+                shape = RoundedCornerShape(28.dp)
+            )
             .padding(start = 6.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -471,14 +501,14 @@ private fun HomeChatInputBar(
 
         Box(
             modifier = Modifier
-                .size(42.dp)
+                .size(44.dp)
                 .minimumInteractiveComponentSize()
                 .testTag("home_send_button")
                 .shadow(
                     elevation = 10.dp,
                     shape = CircleShape,
                     ambientColor = mayaColors.cyanGlow,
-                    spotColor = mayaColors.cyanGlow
+                    spotColor = mayaColors.cobaltAccent
                 )
                 .clip(CircleShape)
                 .background(
@@ -492,7 +522,7 @@ private fun HomeChatInputBar(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.Send,
                 contentDescription = "Send message to Maya",
-                tint = Color(0xFF03102B),
+                tint = if (mayaColors.isLight) Color.White else Color(0xFF03102B),
                 modifier = Modifier.size(19.dp)
             )
         }

@@ -39,6 +39,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
@@ -58,6 +59,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.automation.AutomationProposal
+import com.example.automation.MayaAutomationEngine
 import com.example.data.local.LearnedTaskEntity
 import com.example.data.local.MemoryCategory
 import com.example.data.local.MemoryEntity
@@ -88,6 +91,8 @@ fun YaadeinScreen(
     onAddLearnedTask: (title: String, desc: String, trigger: String, prompt: String, category: String) -> Unit,
     onRunTask: (LearnedTaskEntity) -> Unit,
     onDeleteTask: (Long) -> Unit,
+    onClearTaskHistory: () -> Unit,
+    onTriggerAutomation: (AutomationProposal) -> Unit,
     onDismissTaskOutput: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -163,7 +168,7 @@ fun YaadeinScreen(
                         checked = autoMemoryEnabled,
                         onCheckedChange = onToggleAutoMemory,
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF03102B),
+                            checkedThumbColor = mayaColors.onAccent,
                             checkedTrackColor = mayaColors.cyanGlow
                         )
                     )
@@ -192,7 +197,7 @@ fun YaadeinScreen(
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (active) Color(0xFF03102B) else mayaColors.textSecondary
+                            color = if (active) mayaColors.onAccent else mayaColors.textSecondary
                         )
                     }
                 }
@@ -237,7 +242,9 @@ fun YaadeinScreen(
             }
 
             LazyColumn(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("yaadein_list"),
                 contentPadding = PaddingValues(bottom = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -376,6 +383,35 @@ fun YaadeinScreen(
                                 }
                             }
                         }
+
+                        item {
+                            Text(
+                                text = "Supported System & App Actions",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = mayaColors.cyanGlow,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                        items(MayaAutomationEngine.quickSupportedActions, key = { it.id }) { action ->
+                            MayaGlassCard(contentPadding = PaddingValues(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(action.title, style = MaterialTheme.typography.titleSmall, color = mayaColors.textPrimary)
+                                        Text(action.subtitle, style = MaterialTheme.typography.bodySmall, color = mayaColors.textSecondary)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    MayaNeonPillButton(
+                                        text = "Launch",
+                                        onClick = { onTriggerAutomation(action.proposal) },
+                                        testTag = "automation_action_${action.id}"
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     else -> {
@@ -394,6 +430,16 @@ fun YaadeinScreen(
                                 }
                             }
                         } else {
+                            item {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(onClick = onClearTaskHistory) {
+                                        Text("Clear History", color = mayaColors.cyanGlow)
+                                    }
+                                }
+                            }
                             items(taskHistory, key = { it.id }) { entry ->
                                 val timeText = remember(entry.executedAt) {
                                     SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()).format(Date(entry.executedAt))
@@ -497,7 +543,7 @@ private fun MemoryEditorDialog(
                         readOnly = true,
                         label = { Text("Category") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                        modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true).fillMaxWidth()
                     )
                     ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                         MemoryCategory.entries.forEach { cat ->

@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -19,6 +20,12 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,8 +77,13 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.ai.ScanMode
 import com.example.data.local.ScanHistoryEntity
 import com.example.ui.ScanUiState
 import com.example.ui.components.MayaCircleIconButton
@@ -85,7 +97,8 @@ import java.nio.ByteBuffer
 fun ScanScreen(
     scanUiState: ScanUiState,
     scanHistory: List<ScanHistoryEntity>,
-    onAnalyzeBitmap: (Bitmap, String, String?) -> Unit,
+    onAnalyzeBitmap: (Bitmap, String, String?, ScanMode) -> Unit,
+    onSaveScanToMemory: (String, String) -> Unit,
     onDeleteScan: (Long) -> Unit,
     onResetState: () -> Unit,
     modifier: Modifier = Modifier
@@ -95,6 +108,7 @@ fun ScanScreen(
     val clipboard = LocalClipboardManager.current
 
     var questionText by remember { mutableStateOf("") }
+    var selectedMode by remember { mutableStateOf(ScanMode.SMART_VISION) }
     var selectedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var showLiveCamera by remember { mutableStateOf(false) }
 
@@ -105,7 +119,7 @@ fun ScanScreen(
             val bmp = decodeScaledBitmap(context, uri)
             if (bmp != null) {
                 selectedBitmap = bmp
-                onAnalyzeBitmap(bmp, uri.lastPathSegment ?: "Gallery Image", questionText.ifBlank { null })
+                onAnalyzeBitmap(bmp, uri.lastPathSegment ?: "Gallery Image", questionText.ifBlank { null }, selectedMode)
             }
         }
     }
@@ -127,7 +141,7 @@ fun ScanScreen(
                 onCapture = { bmp ->
                     showLiveCamera = false
                     selectedBitmap = bmp
-                    onAnalyzeBitmap(bmp, "Camera Scan", questionText.ifBlank { null })
+                    onAnalyzeBitmap(bmp, "Camera Scan", questionText.ifBlank { null }, selectedMode)
                 },
                 onClose = { showLiveCamera = false }
             )
@@ -149,7 +163,7 @@ fun ScanScreen(
                             color = mayaColors.textPrimary
                         )
                         Text(
-                            text = "Camera OCR (Bengali & English) • AI Image Understanding",
+                            text = "Camera OCR (Bengali & English) • Barcode/QR • AI Vision",
                             style = MaterialTheme.typography.bodySmall,
                             color = mayaColors.cyanGlow
                         )
@@ -159,6 +173,37 @@ fun ScanScreen(
                 item {
                     MayaGlassCard(contentPadding = PaddingValues(14.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ScanMode.entries.forEach { mode ->
+                                    val active = selectedMode == mode
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (active) mayaColors.cyanGlow else mayaColors.glassSoft)
+                                            .border(
+                                                1.dp,
+                                                if (active) mayaColors.cyanGlow else mayaColors.glassBorder,
+                                                RoundedCornerShape(14.dp)
+                                            )
+                                            .clickable { selectedMode = mode }
+                                            .padding(vertical = 8.dp, horizontal = 6.dp)
+                                            .testTag("scan_mode_${mode.name.lowercase()}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = mode.label,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (active) mayaColors.onAccent else mayaColors.textSecondary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+
                             OutlinedTextField(
                                 value = questionText,
                                 onValueChange = { questionText = it },
@@ -233,19 +278,45 @@ fun ScanScreen(
                 when (scanUiState) {
                     is ScanUiState.Analyzing -> {
                         item {
-                            MayaGlassCard {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(22.dp),
-                                        color = mayaColors.cyanGlow,
-                                        strokeWidth = 2.5.dp
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        text = "Extracting OCR text & analyzing image with Gemini Vision...",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = mayaColors.textPrimary
-                                    )
+                            val scanPulse = rememberInfiniteTransition(label = "scan_sweep")
+                            val sweepProgress by scanPulse.animateFloat(
+                                initialValue = 0f,
+                                targetValue = 1f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(durationMillis = 1200),
+                                    repeatMode = RepeatMode.Reverse
+                                ),
+                                label = "scan_sweep_pos"
+                            )
+                            MayaGlassCard(borderColor = mayaColors.cyanGlow.copy(alpha = 0.65f)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(22.dp),
+                                            color = mayaColors.cyanGlow,
+                                            strokeWidth = 2.5.dp
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(
+                                            text = "Extracting OCR text & analyzing image with Gemini Vision...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = mayaColors.textPrimary
+                                        )
+                                    }
+                                    Canvas(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                    ) {
+                                        drawRect(color = mayaColors.cyanGlow.copy(alpha = 0.16f))
+                                        val beamW = size.width * 0.34f
+                                        drawRect(
+                                            color = mayaColors.cyanGlow,
+                                            topLeft = androidx.compose.ui.geometry.Offset((size.width - beamW) * sweepProgress, 0f),
+                                            size = androidx.compose.ui.geometry.Size(beamW, size.height)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -279,7 +350,8 @@ fun ScanScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(14.dp))
-                                                .background(mayaColors.backgroundBottom)
+                                                .background(mayaColors.subtleSurface)
+                                                .border(1.dp, mayaColors.glassBorder, RoundedCornerShape(14.dp))
                                                 .padding(12.dp)
                                         ) {
                                             Column {
@@ -319,6 +391,85 @@ fun ScanScreen(
                                             text = "• $insight",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = mayaColors.textSecondary
+                                        )
+                                    }
+
+                                    if (scanUiState.barcodeValue.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(mayaColors.cyanGlow.copy(alpha = 0.12f))
+                                                .border(1.dp, mayaColors.cyanGlow.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                                                .padding(12.dp)
+                                        ) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Icon(
+                                                        Icons.Filled.QrCode2,
+                                                        contentDescription = null,
+                                                        tint = mayaColors.cyanGlow,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "Decoded Barcode / QR Payload",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = mayaColors.cyanGlow
+                                                    )
+                                                }
+                                                Text(
+                                                    text = scanUiState.barcodeValue,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = mayaColors.textPrimary
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    MayaNeonPillButton(
+                                                        text = "Copy",
+                                                        icon = Icons.Filled.ContentCopy,
+                                                        onClick = {
+                                                            clipboard.setText(AnnotatedString(scanUiState.barcodeValue))
+                                                        }
+                                                    )
+                                                    if (scanUiState.barcodeValue.startsWith("http://", ignoreCase = true) ||
+                                                        scanUiState.barcodeValue.startsWith("https://", ignoreCase = true)
+                                                    ) {
+                                                        MayaNeonPillButton(
+                                                            text = "Open Link",
+                                                            icon = Icons.Filled.OpenInBrowser,
+                                                            onClick = {
+                                                                try {
+                                                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(scanUiState.barcodeValue))
+                                                                    context.startActivity(intent)
+                                                                } catch (_: Exception) {
+                                                                }
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        MayaNeonPillButton(
+                                            text = "Save to Yaadein",
+                                            icon = Icons.Filled.BookmarkAdd,
+                                            onClick = {
+                                                val details = buildString {
+                                                    append(scanUiState.scan.aiSummary)
+                                                    if (scanUiState.barcodeValue.isNotBlank()) {
+                                                        append("\nBarcode/QR: ${scanUiState.barcodeValue}")
+                                                    }
+                                                    if (scanUiState.scan.extractedText.isNotBlank()) {
+                                                        append("\nOCR: ${scanUiState.scan.extractedText}")
+                                                    }
+                                                }
+                                                onSaveScanToMemory("Scan: ${scanUiState.scan.detectedType}", details)
+                                            }
                                         )
                                     }
                                 }

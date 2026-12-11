@@ -8,23 +8,35 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -60,6 +72,7 @@ import com.example.ui.screens.PrivacyPolicyScreen
 import com.example.ui.screens.ScanScreen
 import com.example.ui.screens.TerminalWorkspaceScreen
 import com.example.ui.screens.YaadeinScreen
+import com.example.ui.theme.LocalMayaColors
 import com.example.ui.theme.MayaTheme
 import kotlinx.coroutines.launch
 
@@ -102,12 +115,15 @@ fun MayaAppRoot(container: AppContainer) {
     val notifications by mainViewModel.notifications.collectAsStateWithLifecycle()
     val unreadCount by mainViewModel.unreadNotificationCount.collectAsStateWithLifecycle()
     val inPlaceVoiceError by mainViewModel.inPlaceVoiceError.collectAsStateWithLifecycle()
+    val pendingAutomation by mainViewModel.pendingAutomation.collectAsStateWithLifecycle()
+    val pendingNavigationRoute by mainViewModel.pendingNavigationRoute.collectAsStateWithLifecycle()
 
     val isListening by mainViewModel.voiceController.isListening.collectAsStateWithLifecycle()
     val isSpeaking by mainViewModel.voiceController.isSpeaking.collectAsStateWithLifecycle()
     val speechEnergy by mainViewModel.voiceController.speechEnergy.collectAsStateWithLifecycle()
     val listeningEnergy by mainViewModel.voiceController.listeningEnergy.collectAsStateWithLifecycle()
     val voiceControllerError by mainViewModel.voiceController.voiceError.collectAsStateWithLifecycle()
+    val voiceCapabilities by mainViewModel.voiceController.capabilities.collectAsStateWithLifecycle()
 
     val documents by workspaceViewModel.documents.collectAsStateWithLifecycle()
     val toolOutput by workspaceViewModel.toolOutput.collectAsStateWithLifecycle()
@@ -166,14 +182,23 @@ fun MayaAppRoot(container: AppContainer) {
         }
     }
 
+    LaunchedEffect(pendingNavigationRoute) {
+        val target = pendingNavigationRoute
+        if (!target.isNullOrBlank()) {
+            navigateTo(target)
+            mainViewModel.consumePendingNavigationRoute()
+        }
+    }
+
     MayaTheme(
         themeMode = settings.themeMode,
         highContrastGlow = settings.highContrastGlow
     ) {
+        val mayaColors = LocalMayaColors.current
         MayaGradientBackground {
             ModalNavigationDrawer(
                 drawerState = drawerState,
-                scrimColor = Color(0xAA010510),
+                scrimColor = mayaColors.scrimColor,
                 drawerContent = {
                     MayaSidebarDrawer(
                         currentRoute = currentRoute,
@@ -242,6 +267,9 @@ fun MayaAppRoot(container: AppContainer) {
                                     scanUiState = scanUiState,
                                     scanHistory = scanHistory,
                                     onAnalyzeBitmap = mainViewModel::analyzeBitmap,
+                                    onSaveScanToMemory = { title, details ->
+                                        mainViewModel.saveMemory("CONVERSATION", title, details, "scan,ocr")
+                                    },
                                     onDeleteScan = mainViewModel::deleteScan,
                                     onResetState = mainViewModel::resetScanState
                                 )
@@ -266,6 +294,8 @@ fun MayaAppRoot(container: AppContainer) {
                                     onAddLearnedTask = mainViewModel::addLearnedTask,
                                     onRunTask = mainViewModel::runLearnedTask,
                                     onDeleteTask = mainViewModel::deleteLearnedTask,
+                                    onClearTaskHistory = mainViewModel::clearTaskHistory,
+                                    onTriggerAutomation = mainViewModel::proposeAutomation,
                                     onDismissTaskOutput = mainViewModel::dismissTaskOutput
                                 )
                             }
@@ -280,6 +310,11 @@ fun MayaAppRoot(container: AppContainer) {
                                     isListening = isListening,
                                     isSpeaking = isSpeaking,
                                     onSendMessage = mainViewModel::sendChatMessage,
+                                    onRetryLastMessage = mainViewModel::retryLastMessage,
+                                    onSpeakMessage = mainViewModel::speakMessage,
+                                    onSaveMessageToMemory = { title, content ->
+                                        mainViewModel.saveMemory("CONVERSATION", title, content, "chat,saved")
+                                    },
                                     onStartVoiceInput = {
                                         mainViewModel.voiceController.startListening(settings.language) { spoken ->
                                             mainViewModel.sendChatMessage(spoken)
@@ -300,7 +335,8 @@ fun MayaAppRoot(container: AppContainer) {
                                         val next = all[(all.indexOf(settings.language) + 1) % all.size]
                                         mainViewModel.setLanguage(next)
                                     },
-                                    onClearChat = mainViewModel::clearChatHistory
+                                    onClearChat = mainViewModel::clearChatHistory,
+                                    onAttachImage = mainViewModel::attachAndAnalyzeImageFromHome
                                 )
                             }
 
@@ -321,11 +357,14 @@ fun MayaAppRoot(container: AppContainer) {
                             composable(MayaRoutes.ADVANCED_SETTINGS) {
                                 AdvancedSettingsScreen(
                                     settings = settings,
+                                    voiceCapabilities = voiceCapabilities,
                                     onBack = { navController.popBackStack() },
                                     onOpenCharacterManagement = { navigateTo(MayaRoutes.CHARACTER_MANAGEMENT) },
                                     onOpenApiManagement = { navigateTo(MayaRoutes.API_MANAGEMENT) },
                                     onUpdateRenderConfig = mainViewModel::setRenderConfig,
                                     onUpdateAiModel = mainViewModel::setAiModelConfig,
+                                    onUpdateSpeechProcessing = mainViewModel::setSpeechProcessing,
+                                    onTestVoicePreview = mainViewModel::testVoicePreview,
                                     onUpdateDevAndAuto = mainViewModel::setDeveloperAndAutomation
                                 )
                             }
@@ -469,6 +508,45 @@ fun MayaAppRoot(container: AppContainer) {
                                 AboutMayaScreen(onBack = { navController.popBackStack() })
                             }
                         }
+                    }
+
+                    // Developer Telemetry HUD (only displayed when explicitly enabled in Advanced Settings)
+                    if (settings.developerDebugOverlay) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(top = 68.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(mayaColors.glassFill)
+                                .border(1.dp, mayaColors.cyanGlow.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .testTag("developer_telemetry_hud")
+                        ) {
+                            Text(
+                                text = "${settings.primaryModelName} • ${settings.renderConfig.qualityTier.targetFps}fps • Mem:${memories.size} • TTS:${if (voiceCapabilities.ttsReady) "OK" else "Init"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = mayaColors.cyanGlow
+                            )
+                        }
+                    }
+
+                    pendingAutomation?.let { proposal ->
+                        AlertDialog(
+                            onDismissRequest = mainViewModel::dismissAutomationProposal,
+                            title = { Text(proposal.title) },
+                            text = { Text(proposal.summary) },
+                            confirmButton = {
+                                TextButton(onClick = { mainViewModel.confirmAutomationProposal(context) }) {
+                                    Text("Confirm")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = mainViewModel::dismissAutomationProposal) {
+                                    Text("Cancel")
+                                }
+                            }
+                        )
                     }
                 }
             }

@@ -463,7 +463,7 @@ fun TerminalWorkspaceScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFF020714))
+                    .background(mayaColors.terminalBg)
                     .border(1.dp, mayaColors.glassBorder, RoundedCornerShape(18.dp))
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -480,7 +480,7 @@ fun TerminalWorkspaceScreen(
                             text = entry.output,
                             fontFamily = FontFamily.Monospace,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (entry.isError) RoseError else Color(0xFFD9E8FF)
+                            color = if (entry.isError) RoseError else mayaColors.terminalText
                         )
                     }
                 }

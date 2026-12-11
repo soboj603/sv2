@@ -116,9 +116,9 @@ fun MayaSidebarDrawer(
             .background(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF071330),
-                        Color(0xFF040B1F),
-                        Color(0xFF020715)
+                        mayaColors.drawerTop,
+                        mayaColors.drawerMid,
+                        mayaColors.drawerBottom
                     )
                 )
             )
@@ -141,13 +141,13 @@ fun MayaSidebarDrawer(
                             colors = listOf(mayaColors.cyanGlow, mayaColors.cobaltAccent)
                         )
                     )
-                    .border(1.5.dp, Color.White.copy(alpha = 0.6f), CircleShape),
+                    .border(1.5.dp, Color.White.copy(alpha = 0.8f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "M",
                     style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                    color = Color(0xFF030D24)
+                    color = if (mayaColors.isLight) Color.White else Color(0xFF030D24)
                 )
             }
             Spacer(Modifier.width(12.dp))
@@ -228,14 +228,16 @@ fun MayaSidebarDrawer(
                         modifier = Modifier
                             .fillMaxWidth()
                             .minimumInteractiveComponentSize()
+                            .testTag("sidebar_item_${item.title.lowercase().replace(" ", "_")}")
                             .clip(RoundedCornerShape(14.dp))
                             .then(
                                 if (isSelected) {
                                     Modifier
-                                        .background(mayaColors.cyanGlow.copy(alpha = 0.16f))
-                                        .border(1.dp, mayaColors.cyanGlow.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                                        .background(mayaColors.cyanGlow.copy(alpha = if (mayaColors.isLight) 0.14f else 0.16f))
+                                        .border(1.dp, mayaColors.cyanGlow.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
                                 } else {
                                     Modifier
+                                        .background(if (mayaColors.isLight) mayaColors.drawerCardFill else Color.Transparent)
                                 }
                             )
                             .clickable { onSelectRoute(item.route) }
@@ -245,7 +247,7 @@ fun MayaSidebarDrawer(
                         Icon(
                             imageVector = item.icon,
                             contentDescription = item.title,
-                            tint = if (isSelected) mayaColors.cyanGlow else mayaColors.textSecondary,
+                            tint = if (isSelected) mayaColors.cobaltAccent else mayaColors.electricBlue,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(Modifier.width(12.dp))

@@ -2,6 +2,12 @@ package com.example.data.ai
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -26,6 +32,15 @@ import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.sin
 
+data class VoiceEngineCapabilities(
+    val ttsReady: Boolean = false,
+    val sttAvailable: Boolean = false,
+    val bengaliTtsAvailable: Boolean = false,
+    val englishTtsAvailable: Boolean = false,
+    val hardwareEchoCancelerAvailable: Boolean = false,
+    val hardwareNoiseSuppressorAvailable: Boolean = false
+)
+
 class VoiceController(context: Context) {
 
     companion object {
@@ -34,12 +49,20 @@ class VoiceController(context: Context) {
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var lipSyncJob: Job? = null
-
     private var speechRecognizer: SpeechRecognizer? = null
+    private var activeFocusRequest: AudioFocusRequest? = null
+    private var vadSensitivity: Float = 0.6f
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            stopSpeaking()
+        }
+    }
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
@@ -59,36 +82,134 @@ class VoiceController(context: Context) {
     private val _voiceError = MutableStateFlow<String?>(null)
     val voiceError: StateFlow<String?> = _voiceError.asStateFlow()
 
+    private val _capabilities = MutableStateFlow(queryInitialCapabilities())
+    val capabilities: StateFlow<VoiceEngineCapabilities> = _capabilities.asStateFlow()
+
     init {
         initTts()
     }
 
+    private fun queryInitialCapabilities(): VoiceEngineCapabilities {
+        val stt = try {
+            SpeechRecognizer.isRecognitionAvailable(appContext)
+        } catch (_: Exception) {
+            false
+        }
+        val aec = try {
+            AcousticEchoCanceler.isAvailable()
+        } catch (_: Exception) {
+            false
+        }
+        val ns = try {
+            NoiseSuppressor.isAvailable()
+        } catch (_: Exception) {
+            false
+        }
+        return VoiceEngineCapabilities(
+            ttsReady = false,
+            sttAvailable = stt,
+            bengaliTtsAvailable = false,
+            englishTtsAvailable = false,
+            hardwareEchoCancelerAvailable = aec,
+            hardwareNoiseSuppressorAvailable = ns
+        )
+    }
+
+    private fun refreshCapabilities() {
+        val engine = tts
+        val bnOk = if (ttsReady && engine != null) {
+            val res = engine.isLanguageAvailable(Locale.forLanguageTag("bn-BD"))
+            res >= TextToSpeech.LANG_AVAILABLE
+        } else false
+        val enOk = if (ttsReady && engine != null) {
+            val res = engine.isLanguageAvailable(Locale.US)
+            res >= TextToSpeech.LANG_AVAILABLE
+        } else false
+
+        _capabilities.value = queryInitialCapabilities().copy(
+            ttsReady = ttsReady,
+            bengaliTtsAvailable = bnOk,
+            englishTtsAvailable = enOk
+        )
+    }
+
     private fun initTts() {
-        tts = TextToSpeech(appContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                ttsReady = true
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        _isSpeaking.value = true
-                        startLipSyncEnvelope()
-                    }
+        try {
+            tts = TextToSpeech(appContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsReady = true
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            _isSpeaking.value = true
+                            startLipSyncEnvelope()
+                        }
 
-                    override fun onDone(utteranceId: String?) {
-                        stopLipSyncEnvelope()
-                    }
+                        override fun onDone(utteranceId: String?) {
+                            stopLipSyncEnvelope()
+                            abandonAudioFocus()
+                        }
 
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        stopLipSyncEnvelope()
-                    }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            stopLipSyncEnvelope()
+                            abandonAudioFocus()
+                        }
 
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        stopLipSyncEnvelope()
-                    }
-                })
-            } else {
-                Log.w(TAG, "TextToSpeech init failed with status $status")
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            stopLipSyncEnvelope()
+                            abandonAudioFocus()
+                        }
+                    })
+                    refreshCapabilities()
+                } else {
+                    Log.w(TAG, "TextToSpeech init failed with status $status")
+                    refreshCapabilities()
+                }
             }
+        } catch (e: Exception) {
+            Log.w(TAG, "TextToSpeech unavailable in host environment: ${e.message}")
+            refreshCapabilities()
+        }
+    }
+
+    private fun requestSpeechAudioFocus() {
+        val manager = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(attrs)
+                    .setOnAudioFocusChangeListener(audioFocusListener)
+                    .build()
+                activeFocusRequest = req
+                manager.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                manager.requestAudioFocus(
+                    audioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "AudioFocus request skipped: ${e.message}")
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        val manager = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activeFocusRequest?.let { manager.abandonAudioFocusRequest(it) }
+                activeFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                manager.abandonAudioFocus(audioFocusListener)
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -111,6 +232,10 @@ class VoiceController(context: Context) {
         lipSyncJob?.cancel()
         _isSpeaking.value = false
         _speechEnergy.value = 0f
+    }
+
+    fun updateVadSensitivity(sensitivity: Float) {
+        vadSensitivity = sensitivity.coerceIn(0.2f, 1.0f)
     }
 
     fun speak(
@@ -142,7 +267,6 @@ class VoiceController(context: Context) {
             }
         }
 
-        // Apply Female / Male voice profile & pitch
         val adjustedPitch = when (gender) {
             VoiceGender.FEMALE -> pitch.coerceIn(0.85f, 1.35f)
             VoiceGender.MALE -> (pitch * 0.78f).coerceIn(0.6f, 1.0f)
@@ -150,7 +274,6 @@ class VoiceController(context: Context) {
         tts?.setPitch(adjustedPitch)
         tts?.setSpeechRate(speed.coerceIn(0.65f, 1.5f))
 
-        // Select matching local voice if available on device
         tts?.voices?.firstOrNull { voice ->
             voice.locale.language == targetLocale.language &&
                 (if (gender == VoiceGender.FEMALE) voice.name.contains("female", true) || voice.name.contains("-f-", true)
@@ -159,17 +282,40 @@ class VoiceController(context: Context) {
             tts?.voice = matchedVoice
         }
 
+        requestSpeechAudioFocus()
         val utteranceId = UUID.randomUUID().toString()
         tts?.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
     }
 
+    fun testVoicePreview(
+        language: AssistantLanguage,
+        gender: VoiceGender,
+        pitch: Float,
+        speed: Float
+    ) {
+        val sample = if (language == AssistantLanguage.BENGALI) {
+            "নমস্কার, আমি মায়া। আপনার ভয়েস সেটিংস সঠিকভাবে কাজ করছে।"
+        } else {
+            "Hello, I am Maya. Your voice configuration is active."
+        }
+        speak(sample, language, gender, pitch, speed)
+    }
+
     fun stopSpeaking() {
-        tts?.stop()
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
         stopLipSyncEnvelope()
+        abandonAudioFocus()
     }
 
     fun isSpeechRecognitionAvailable(): Boolean {
-        return SpeechRecognizer.isRecognitionAvailable(appContext)
+        return try {
+            SpeechRecognizer.isRecognitionAvailable(appContext)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun startListening(
@@ -179,9 +325,14 @@ class VoiceController(context: Context) {
         _voiceError.value = null
         stopSpeaking()
 
-        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+        if (!isSpeechRecognitionAvailable()) {
             _voiceError.value = "Speech recognition service is not available on this device. Please type your message."
             return
+        }
+
+        // Prevent duplicate active microphone sessions
+        if (_isListening.value) {
+            stopListening()
         }
 
         try {
@@ -198,8 +349,8 @@ class VoiceController(context: Context) {
                 override fun onBeginningOfSpeech() {}
 
                 override fun onRmsChanged(rmsdB: Float) {
-                    // Map mic dB (-2..12) to 0..1 listening energy for Maya's 3D aura
-                    val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                    val thresholdFloor = (1f - vadSensitivity) * 2.5f
+                    val normalized = ((rmsdB + 2f - thresholdFloor) / 12f).coerceIn(0f, 1f)
                     _listeningEnergy.value = normalized
                 }
 
@@ -277,7 +428,11 @@ class VoiceController(context: Context) {
 
     fun release() {
         stopLipSyncEnvelope()
-        tts?.shutdown()
-        speechRecognizer?.destroy()
+        abandonAudioFocus()
+        try {
+            tts?.shutdown()
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {
+        }
     }
 }

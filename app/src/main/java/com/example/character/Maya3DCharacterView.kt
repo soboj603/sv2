@@ -199,7 +199,8 @@ private fun Maya3DCanvas(
                 energy = energy,
                 config = renderConfig,
                 accentCyan = mayaColors.cyanGlow,
-                accentBlue = mayaColors.electricBlue
+                accentBlue = mayaColors.electricBlue,
+                isLight = mayaColors.isLight
             )
 
             val headCenter = Offset(
@@ -225,7 +226,8 @@ private fun Maya3DCanvas(
                 compactMode = compactMode,
                 energy = energy,
                 accentCyan = mayaColors.cyanGlow,
-                accentBlue = mayaColors.cobaltAccent
+                accentBlue = mayaColors.cobaltAccent,
+                isLight = mayaColors.isLight
             )
 
             // 4. Neck + 3D shaded head + facial features
@@ -248,7 +250,8 @@ private fun Maya3DCanvas(
                 energy = energy,
                 state = state,
                 accentCyan = mayaColors.cyanGlow,
-                accentBlue = mayaColors.electricBlue
+                accentBlue = mayaColors.electricBlue,
+                isLight = mayaColors.isLight
             )
 
             // 6. Holographic companion orb above her raised palm (full mode)
@@ -264,7 +267,8 @@ private fun Maya3DCanvas(
                     state = state,
                     energy = energy,
                     accentCyan = mayaColors.cyanGlow,
-                    accentBlue = mayaColors.electricBlue
+                    accentBlue = mayaColors.electricBlue,
+                    isLight = mayaColors.isLight
                 )
             }
         }
@@ -330,7 +334,8 @@ private fun DrawScope.drawMayaCyberTorso(
     compactMode: Boolean,
     energy: Float,
     accentCyan: Color,
-    accentBlue: Color
+    accentBlue: Color,
+    isLight: Boolean
 ) {
     val shoulderY = headCenter.y + headR * 1.38f + breathY
     val torsoBottomY = size.height * 1.05f
@@ -347,7 +352,7 @@ private fun DrawScope.drawMayaCyberTorso(
         cornerRadius = CornerRadius(headR * 0.18f, headR * 0.18f)
     )
 
-    // Cyber suit torso silhouette
+    // Cyber suit torso silhouette (Pearl-Silver cyber armor in Pearl White, Dark Navy in Midnight Blue)
     val suitPath = Path().apply {
         moveTo(headCenter.x - headR * 0.4f, shoulderY - headR * 0.16f)
         lineTo(headCenter.x - headR * 1.25f, shoulderY + headR * 0.28f)
@@ -368,11 +373,22 @@ private fun DrawScope.drawMayaCyberTorso(
     drawPath(
         path = suitPath,
         brush = Brush.linearGradient(
-            colors = listOf(Color(0xFF0A1B47), Color(0xFF060E27), Color(0xFF102A66)),
+            colors = if (isLight) {
+                listOf(Color(0xFFFFFFFF), Color(0xFFE6EEF9), Color(0xFFCEDCF2))
+            } else {
+                listOf(Color(0xFF0A1B47), Color(0xFF060E27), Color(0xFF102A66))
+            },
             start = Offset(headCenter.x - headR, shoulderY),
             end = Offset(headCenter.x + headR, shoulderY + headR * 2.1f)
         )
     )
+    if (isLight) {
+        drawPath(
+            path = suitPath,
+            color = Color(0xFFB7C9E6),
+            style = Stroke(width = headR * 0.025f)
+        )
+    }
 
     // High tech collar & cyan piping lines
     val collarPath = Path().apply {
@@ -390,21 +406,21 @@ private fun DrawScope.drawMayaCyberTorso(
 
     // Glowing cyan chest trim lines
     drawLine(
-        color = accentCyan.copy(alpha = 0.7f),
+        color = accentCyan.copy(alpha = 0.78f),
         start = Offset(headCenter.x - headR * 0.95f, shoulderY + headR * 0.32f),
         end = Offset(headCenter.x - headR * 0.42f, shoulderY + headR * 0.95f),
         strokeWidth = headR * 0.036f,
         cap = StrokeCap.Round
     )
     drawLine(
-        color = accentCyan.copy(alpha = 0.7f),
+        color = accentCyan.copy(alpha = 0.78f),
         start = Offset(headCenter.x + headR * 0.95f, shoulderY + headR * 0.32f),
         end = Offset(headCenter.x + headR * 0.42f, shoulderY + headR * 0.95f),
         strokeWidth = headR * 0.036f,
         cap = StrokeCap.Round
     )
 
-    // Glowing 'M' chest emblem (Maya signature from reference)
+    // Glowing 'M' chest emblem (Maya signature)
     val mTopY = shoulderY + headR * 0.62f
     val mBotY = shoulderY + headR * 0.96f
     val mHalfW = headR * 0.24f
@@ -417,12 +433,12 @@ private fun DrawScope.drawMayaCyberTorso(
     }
     drawPath(
         path = mPath,
-        color = accentCyan.copy(alpha = 0.35f + energy * 0.35f),
+        color = accentCyan.copy(alpha = 0.38f + energy * 0.35f),
         style = Stroke(width = headR * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
     drawPath(
         path = mPath,
-        color = Color(0xFFBDFBFF),
+        color = if (isLight) accentBlue else Color(0xFFBDFBFF),
         style = Stroke(width = headR * 0.045f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
 
@@ -437,7 +453,11 @@ private fun DrawScope.drawMayaCyberTorso(
         drawPath(
             path = armPath,
             brush = Brush.linearGradient(
-                colors = listOf(Color(0xFF0B1F52), accentBlue.copy(alpha = 0.8f)),
+                colors = if (isLight) {
+                    listOf(Color(0xFFE7EFFA), accentBlue.copy(alpha = 0.72f))
+                } else {
+                    listOf(Color(0xFF0B1F52), accentBlue.copy(alpha = 0.8f))
+                },
                 start = Offset(headCenter.x + headR * 0.95f, shoulderY),
                 end = wrist
             ),
@@ -712,7 +732,8 @@ private fun DrawScope.drawMayaFrontHairAndHeadphones(
     energy: Float,
     state: CharacterAnimationState,
     accentCyan: Color,
-    accentBlue: Color
+    accentBlue: Color,
+    isLight: Boolean
 ) {
     // Swept parted front bangs framing her face
     val leftBang = Path().apply {
@@ -781,7 +802,7 @@ private fun DrawScope.drawMayaFrontHairAndHeadphones(
     )
     // Inner luminous strip on headband
     drawArc(
-        color = Color(0xFFD6FCFF),
+        color = if (isLight) Color.White else Color(0xFFD6FCFF),
         startAngle = 212f,
         sweepAngle = 116f,
         useCenter = false,
@@ -802,7 +823,11 @@ private fun DrawScope.drawMayaFrontHairAndHeadphones(
         // Outer earcup body
         drawOval(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0xFF183D8A), Color(0xFF071336)),
+                colors = if (isLight) {
+                    listOf(Color(0xFFFFFFFF), Color(0xFFDBE7F8))
+                } else {
+                    listOf(Color(0xFF183D8A), Color(0xFF071336))
+                },
                 center = earCenter,
                 radius = earRy
             ),

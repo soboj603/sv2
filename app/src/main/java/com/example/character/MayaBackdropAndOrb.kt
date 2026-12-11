@@ -10,7 +10,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -20,7 +19,8 @@ internal fun DrawScope.drawCharacterBackdrop(
     energy: Float,
     config: CharacterRenderConfig,
     accentCyan: Color,
-    accentBlue: Color
+    accentBlue: Color,
+    isLight: Boolean
 ) {
     if (!config.showBackgroundAura) return
 
@@ -34,29 +34,55 @@ internal fun DrawScope.drawCharacterBackdrop(
         CharacterAnimationState.IDLE -> 0.08f
     }
 
-    // Core radial atmospheric halo behind Maya
+    // Core radial atmospheric halo behind Maya (studio pearl glow in light mode, cyber halo in dark mode)
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(
-                accentCyan.copy(alpha = 0.26f + stateBoost * 0.2f),
-                accentBlue.copy(alpha = 0.16f + stateBoost * 0.15f),
-                Color.Transparent
-            ),
+            colors = if (isLight) {
+                listOf(
+                    Color.White.copy(alpha = 0.85f),
+                    accentCyan.copy(alpha = 0.18f + stateBoost * 0.18f),
+                    accentBlue.copy(alpha = 0.08f + stateBoost * 0.10f),
+                    Color.Transparent
+                )
+            } else {
+                listOf(
+                    accentCyan.copy(alpha = 0.26f + stateBoost * 0.2f),
+                    accentBlue.copy(alpha = 0.16f + stateBoost * 0.15f),
+                    Color.Transparent
+                )
+            },
             center = center,
-            radius = baseRadius * 1.45f
+            radius = baseRadius * 1.48f
         ),
-        radius = baseRadius * 1.45f,
+        radius = baseRadius * 1.48f,
         center = center
     )
 
-    // Sweeping outer neon arc (matches Maya reference silhouette)
+    // Soft glass platform disc behind Maya in Pearl White mode
+    if (isLight) {
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFDFF4FF).copy(alpha = 0.55f),
+                    Color(0xFFE8F1FC).copy(alpha = 0.25f),
+                    Color.Transparent
+                ),
+                center = center,
+                radius = baseRadius * 0.96f
+            ),
+            radius = baseRadius * 0.96f,
+            center = center
+        )
+    }
+
+    // Sweeping outer neon/pearl arc
     rotate(degrees = sin(phase * 0.5f) * 8f, pivot = center) {
         drawArc(
             brush = Brush.sweepGradient(
                 colors = listOf(
                     Color.Transparent,
-                    accentCyan.copy(alpha = 0.72f),
-                    accentBlue.copy(alpha = 0.5f),
+                    accentCyan.copy(alpha = if (isLight) 0.55f else 0.72f),
+                    accentBlue.copy(alpha = if (isLight) 0.42f else 0.5f),
                     Color.Transparent
                 ),
                 center = center
@@ -73,7 +99,7 @@ internal fun DrawScope.drawCharacterBackdrop(
     // Secondary rotating holographic arc
     rotate(degrees = (phase * 18f) % 360f, pivot = center) {
         drawArc(
-            color = accentCyan.copy(alpha = 0.28f + stateBoost * 0.2f),
+            color = accentCyan.copy(alpha = if (isLight) 0.34f + stateBoost * 0.16f else 0.28f + stateBoost * 0.2f),
             startAngle = 210f,
             sweepAngle = 110f,
             useCenter = false,
@@ -88,10 +114,10 @@ internal fun DrawScope.drawCharacterBackdrop(
         for (ring in 1..2) {
             val waveScale = 0.92f + ring * 0.14f + energy * 0.12f
             drawCircle(
-                color = accentCyan.copy(alpha = (0.28f / ring) * (0.4f + energy)),
+                color = accentCyan.copy(alpha = (0.32f / ring) * (0.4f + energy)),
                 radius = baseRadius * waveScale,
                 center = center,
-                style = Stroke(width = size.minDimension * 0.005f)
+                style = Stroke(width = size.minDimension * 0.006f)
             )
         }
     }
@@ -105,7 +131,11 @@ internal fun DrawScope.drawCharacterBackdrop(
         val py = center.y + sin(angle * 0.9f) * dist * 0.78f - sin(phase + i) * 6f
         val pRadius = size.minDimension * (0.004f + (i % 3) * 0.0022f)
         drawCircle(
-            color = if (i % 2 == 0) accentCyan.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.45f),
+            color = if (i % 2 == 0) {
+                accentCyan.copy(alpha = if (isLight) 0.55f else 0.65f)
+            } else {
+                if (isLight) accentBlue.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.45f)
+            },
             radius = pRadius,
             center = Offset(px, py)
         )
@@ -119,7 +149,8 @@ internal fun DrawScope.drawHolographicCompanionOrb(
     state: CharacterAnimationState,
     energy: Float,
     accentCyan: Color,
-    accentBlue: Color
+    accentBlue: Color,
+    isLight: Boolean
 ) {
     val bobOffset = sin(phase * 2.2f) * radius * 0.16f
     val orbCenter = Offset(center.x, center.y + bobOffset)
@@ -128,14 +159,14 @@ internal fun DrawScope.drawHolographicCompanionOrb(
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                accentCyan.copy(alpha = 0.55f + energy * 0.25f),
-                accentBlue.copy(alpha = 0.22f),
+                accentCyan.copy(alpha = if (isLight) 0.36f + energy * 0.2f else 0.55f + energy * 0.25f),
+                accentBlue.copy(alpha = if (isLight) 0.15f else 0.22f),
                 Color.Transparent
             ),
             center = orbCenter,
-            radius = radius * 2.4f
+            radius = radius * 2.3f
         ),
-        radius = radius * 2.4f,
+        radius = radius * 2.3f,
         center = orbCenter
     )
 
@@ -166,7 +197,7 @@ internal fun DrawScope.drawHolographicCompanionOrb(
         cap = StrokeCap.Round
     )
     drawCircle(
-        color = Color.White,
+        color = if (isLight) accentCyan else Color.White,
         radius = radius * 0.13f,
         center = Offset(orbCenter.x, orbCenter.y - radius * 1.18f)
     )
@@ -174,11 +205,11 @@ internal fun DrawScope.drawHolographicCompanionOrb(
     // Glowing bot head capsule
     drawRoundRect(
         brush = Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFF42F5FF),
-                Color(0xFF0A85FF),
-                Color(0xFF06378A)
-            ),
+            colors = if (isLight) {
+                listOf(Color(0xFFFFFFFF), Color(0xFFD6F2FF), Color(0xFF3997F5))
+            } else {
+                listOf(Color(0xFF42F5FF), Color(0xFF0A85FF), Color(0xFF06378A))
+            },
             startY = orbCenter.y - radius * 0.8f,
             endY = orbCenter.y + radius * 0.8f
         ),
@@ -203,7 +234,7 @@ internal fun DrawScope.drawHolographicCompanionOrb(
 
     // Dark visor screen
     drawRoundRect(
-        color = Color(0xFF031538),
+        color = Color(0xFF0C1E42),
         topLeft = Offset(orbCenter.x - radius * 0.62f, orbCenter.y - radius * 0.42f),
         size = Size(radius * 1.24f, radius * 0.84f),
         cornerRadius = CornerRadius(radius * 0.4f, radius * 0.4f)

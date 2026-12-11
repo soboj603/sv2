@@ -27,10 +27,17 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
+enum class ScanMode(val label: String) {
+    SMART_VISION("Smart Scan"),
+    BARCODE_QR("Barcode / QR"),
+    DOCUMENT_OCR("Document OCR")
+}
+
 data class ScanAnalysisResult(
     val detectedType: String,
     val language: String,
     val extractedText: String,
+    val barcodeValue: String,
     val summary: String,
     val keyInsights: List<String>
 )
@@ -97,9 +104,10 @@ class MayaAiService {
     private val scanSchema by lazy {
         Schema.obj(
             properties = mapOf(
-                "detectedType" to Schema.string(description = "Document, Receipt, Handwritten Note, Product, Code, Scene, or Signage"),
-                "language" to Schema.string(description = "Primary detected language e.g. Bengali, English, Bilingual"),
+                "detectedType" to Schema.string(description = "QR Code, Barcode, Document, Receipt, Handwritten Note, Product, Code, Scene, or Signage"),
+                "language" to Schema.string(description = "Primary detected language e.g. Bengali, English, Bilingual, or Code"),
                 "extractedText" to Schema.string(description = "Accurate verbatim OCR text found in the image, or empty if none"),
+                "barcodeValue" to Schema.string(description = "Exact decoded QR code URL/text or barcode digits/payload if visible, else empty string"),
                 "summary" to Schema.string(description = "Clear helpful explanation and AI understanding of the image"),
                 "keyInsights" to Schema.array(
                     items = Schema.string(),
@@ -296,12 +304,21 @@ class MayaAiService {
 
     suspend fun analyzeScannedImage(
         bitmap: Bitmap,
-        userQuestion: String?
+        userQuestion: String?,
+        scanMode: ScanMode = ScanMode.SMART_VISION
     ): ScanAnalysisResult {
+        val modePrompt = when (scanMode) {
+            ScanMode.BARCODE_QR ->
+                "Inspect this image for any QR code, 2D matrix code, or barcode. Decode/read its exact payload/URL/digits into barcodeValue, classify detectedType as QR Code or Barcode, extract any printed text, and summarize what it points to."
+            ScanMode.DOCUMENT_OCR ->
+                "Perform high-accuracy verbatim OCR text recognition (preserving Bengali বাংলা and English text structure), classify detectedType, extract barcodeValue if any, and provide a structured summary and key takeaways."
+            ScanMode.SMART_VISION ->
+                "Analyze this image, perform complete OCR text extraction (preserve Bengali and English text accurately), extract any QR/barcode value if visible into barcodeValue, classify the content type, and provide a concise helpful summary and key insights."
+        }
         val promptText = if (userQuestion.isNullOrBlank()) {
-            "Analyze this image, perform complete OCR text extraction (preserve Bengali and English text accurately), classify the content type, and provide a concise helpful summary and key insights."
+            modePrompt
         } else {
-            "Perform OCR text extraction on this image and answer the user's question: $userQuestion"
+            "$modePrompt Also answer the user's question: $userQuestion"
         }
 
         val prompt = content {
@@ -331,6 +348,7 @@ class MayaAiService {
             detectedType = json.optString("detectedType", "Image"),
             language = json.optString("language", "Detected"),
             extractedText = json.optString("extractedText", ""),
+            barcodeValue = json.optString("barcodeValue", "").trim(),
             summary = json.optString("summary", "Analysis complete."),
             keyInsights = insights
         )

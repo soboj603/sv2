@@ -41,7 +41,7 @@ data class MayaSettingsState(
     val voicePitch: Float = 1.04f,
     val voiceSpeed: Float = 1.0f,
     val autoSpeakReplies: Boolean = true,
-    val themeMode: MayaThemeMode = MayaThemeMode.DEEP_NAVY,
+    val themeMode: MayaThemeMode = MayaThemeMode.PEARL_WHITE,
     val highContrastGlow: Boolean = false,
     val reducedMotion: Boolean = false,
     val largeTypography: Boolean = false,
@@ -58,7 +58,11 @@ data class MayaSettingsState(
     val currentMood: AssistantMood = AssistantMood.HAPPY,
     val developerDebugOverlay: Boolean = false,
     val automationAutoRun: Boolean = false,
-    val activeCharacterId: String = "maya_v1"
+    val activeCharacterId: String = "maya_v1",
+    val noiseSuppressionEnabled: Boolean = true,
+    val echoCancellationEnabled: Boolean = true,
+    val vadSensitivity: Float = 0.6f,
+    val autoLanguageSwitch: Boolean = true
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -92,6 +96,10 @@ class PreferencesRepository(private val context: Context) {
         val DEV_OVERLAY = booleanPreferencesKey("dev_overlay")
         val AUTO_RUN = booleanPreferencesKey("automation_auto_run")
         val ACTIVE_CHAR = stringPreferencesKey("active_character_id")
+        val NOISE_SUPPRESSION = booleanPreferencesKey("noise_suppression")
+        val ECHO_CANCELLATION = booleanPreferencesKey("echo_cancellation")
+        val VAD_SENSITIVITY = floatPreferencesKey("vad_sensitivity")
+        val AUTO_LANGUAGE_SWITCH = booleanPreferencesKey("auto_language_switch")
     }
 
     val settingsFlow: Flow<MayaSettingsState> = context.mayaDataStore.data.map { prefs ->
@@ -106,8 +114,12 @@ class PreferencesRepository(private val context: Context) {
             voicePitch = prefs[Keys.VOICE_PITCH] ?: 1.04f,
             voiceSpeed = prefs[Keys.VOICE_SPEED] ?: 1.0f,
             autoSpeakReplies = prefs[Keys.AUTO_SPEAK] ?: true,
-            themeMode = MayaThemeMode.entries.find { it.name == prefs[Keys.THEME_MODE] }
-                ?: MayaThemeMode.DEEP_NAVY,
+            themeMode = when (val rawTheme = prefs[Keys.THEME_MODE]) {
+                MayaThemeMode.PEARL_WHITE.name -> MayaThemeMode.PEARL_WHITE
+                MayaThemeMode.MIDNIGHT_BLUE.name, "DEEP_NAVY", "OLED_ABYSS", "ARCTIC_CYAN", "DYNAMIC_DARK" ->
+                    MayaThemeMode.MIDNIGHT_BLUE
+                else -> MayaThemeMode.PEARL_WHITE
+            },
             highContrastGlow = prefs[Keys.HIGH_CONTRAST] ?: false,
             reducedMotion = reducedMotion,
             largeTypography = prefs[Keys.LARGE_TEXT] ?: false,
@@ -133,7 +145,11 @@ class PreferencesRepository(private val context: Context) {
                 ?: AssistantMood.HAPPY,
             developerDebugOverlay = prefs[Keys.DEV_OVERLAY] ?: false,
             automationAutoRun = prefs[Keys.AUTO_RUN] ?: false,
-            activeCharacterId = prefs[Keys.ACTIVE_CHAR] ?: "maya_v1"
+            activeCharacterId = prefs[Keys.ACTIVE_CHAR] ?: "maya_v1",
+            noiseSuppressionEnabled = prefs[Keys.NOISE_SUPPRESSION] ?: true,
+            echoCancellationEnabled = prefs[Keys.ECHO_CANCELLATION] ?: true,
+            vadSensitivity = prefs[Keys.VAD_SENSITIVITY] ?: 0.6f,
+            autoLanguageSwitch = prefs[Keys.AUTO_LANGUAGE_SWITCH] ?: true
         )
     }
 
@@ -234,6 +250,20 @@ class PreferencesRepository(private val context: Context) {
         context.mayaDataStore.edit {
             it[Keys.DEV_OVERLAY] = devOverlay
             it[Keys.AUTO_RUN] = autoRun
+        }
+    }
+
+    suspend fun setSpeechProcessingConfig(
+        noiseSuppression: Boolean,
+        echoCancellation: Boolean,
+        vadSensitivity: Float,
+        autoLanguageSwitch: Boolean
+    ) {
+        context.mayaDataStore.edit {
+            it[Keys.NOISE_SUPPRESSION] = noiseSuppression
+            it[Keys.ECHO_CANCELLATION] = echoCancellation
+            it[Keys.VAD_SENSITIVITY] = vadSensitivity.coerceIn(0.2f, 1.0f)
+            it[Keys.AUTO_LANGUAGE_SWITCH] = autoLanguageSwitch
         }
     }
 }

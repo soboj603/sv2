@@ -1,8 +1,14 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,8 +40,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -59,6 +68,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.character.CharacterAnimationState
@@ -82,12 +92,16 @@ fun ChatScreen(
     isListening: Boolean,
     isSpeaking: Boolean,
     onSendMessage: (String) -> Unit,
+    onRetryLastMessage: () -> Unit,
+    onSpeakMessage: (String) -> Unit,
+    onSaveMessageToMemory: (String, String) -> Unit,
     onStartVoiceInput: () -> Unit,
     onStopVoiceInput: () -> Unit,
     onStopSpeaking: () -> Unit,
     onToggleAutoSpeak: (Boolean) -> Unit,
     onCycleLanguage: () -> Unit,
     onClearChat: () -> Unit,
+    onAttachImage: (Bitmap, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val mayaColors = LocalMayaColors.current
@@ -99,6 +113,17 @@ fun ChatScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) onStartVoiceInput()
+    }
+
+    val photoAttachmentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val bmp = decodeScaledChatBitmap(context, uri)
+            if (bmp != null) {
+                onAttachImage(bmp, uri.lastPathSegment ?: "Chat Photo")
+            }
+        }
     }
 
     LaunchedEffect(messages.size, chatUiState) {
@@ -131,12 +156,15 @@ fun ChatScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Box(
                             modifier = Modifier
-                                .size(50.dp)
+                                .size(42.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF061332))
+                                .background(mayaColors.subtleSurface)
                                 .border(1.5.dp, mayaColors.cyanGlow, CircleShape)
                         ) {
                             MayaCharacterViewport(
@@ -149,12 +177,14 @@ fun ChatScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
-                        Spacer(Modifier.width(10.dp))
-                        Column {
+                        Spacer(Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Maya Chat",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = mayaColors.textPrimary
+                                style = MaterialTheme.typography.titleMedium,
+                                color = mayaColors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = when (characterState) {
@@ -164,14 +194,16 @@ fun ChatScreen(
                                     else -> settings.language.displayName
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = mayaColors.cyanGlow
+                                color = mayaColors.cyanGlow,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         // Language pill toggle (BN -> EN -> AUTO)
                         Box(
@@ -241,7 +273,15 @@ fun ChatScreen(
                         langCode = msg.languageCode,
                         onSpeak = {
                             if (msg.role == "model") {
-                                onToggleAutoSpeak(true)
+                                onSpeakMessage(msg.text)
+                            }
+                        },
+                        onSaveToMemory = {
+                            if (msg.role == "model") {
+                                onSaveMessageToMemory(
+                                    "Saved Chat Note",
+                                    msg.text.take(280)
+                                )
                             }
                         }
                     )
@@ -272,7 +312,8 @@ fun ChatScreen(
                             text = chatUiState.partialReply,
                             isUser = false,
                             langCode = settings.language.code,
-                            onSpeak = {}
+                            onSpeak = {},
+                            onSaveToMemory = null
                         )
                     }
                 } else if (chatUiState is AiChatUiState.Error) {
@@ -281,17 +322,44 @@ fun ChatScreen(
                             borderColor = RoseError.copy(alpha = 0.7f),
                             contentPadding = PaddingValues(12.dp)
                         ) {
-                            Text(
-                                text = chatUiState.message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = RoseError
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = chatUiState.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = RoseError
+                                )
+                                if (chatUiState.canRetry) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(mayaColors.cyanGlow.copy(alpha = 0.16f))
+                                            .border(1.dp, mayaColors.cyanGlow.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                                            .clickable(onClick = onRetryLastMessage)
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                            .testTag("chat_retry_button"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Refresh,
+                                            contentDescription = "Retry message",
+                                            tint = mayaColors.cyanGlow,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Retry",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = mayaColors.cyanGlow
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // Bottom Input Composer (Text + Voice Mic + Send)
+            // Bottom Input Composer (Attach + Text + Voice Mic + Send)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -299,6 +367,19 @@ fun ChatScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                MayaCircleIconButton(
+                    icon = Icons.Filled.AttachFile,
+                    contentDescription = "Attach photo to chat",
+                    tint = mayaColors.textSecondary,
+                    size = 44.dp,
+                    onClick = {
+                        photoAttachmentLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    testTag = "chat_attach_button"
+                )
+
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
@@ -378,7 +459,7 @@ fun ChatScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send message",
-                        tint = Color(0xFF03102B),
+                        tint = if (mayaColors.isLight) Color.White else Color(0xFF03102B),
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -392,7 +473,8 @@ private fun ChatBubble(
     text: String,
     isUser: Boolean,
     langCode: String,
-    onSpeak: () -> Unit
+    onSpeak: () -> Unit,
+    onSaveToMemory: (() -> Unit)?
 ) {
     val mayaColors = LocalMayaColors.current
     Row(
@@ -438,15 +520,31 @@ private fun ChatBubble(
                 Text(
                     text = text,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = mayaColors.textPrimary
+                    color = if (isUser) mayaColors.userBubbleText else mayaColors.textPrimary
                 )
                 if (!isUser) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Maya • ${langCode.uppercase()}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = mayaColors.cyanGlow
-                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Maya • ${langCode.uppercase()} • Tap to speak",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = mayaColors.cyanGlow
+                        )
+                        if (onSaveToMemory != null) {
+                            Icon(
+                                imageVector = Icons.Filled.BookmarkAdd,
+                                contentDescription = "Save reply to Yaadein memory",
+                                tint = mayaColors.cyanGlow,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable(onClick = onSaveToMemory)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -505,5 +603,22 @@ private fun EmptyChatStarter(
                 }
             }
         }
+    }
+}
+
+private fun decodeScaledChatBitmap(context: Context, uri: Uri): Bitmap? {
+    return try {
+        val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, _, _ ->
+                d.isMutableRequired = true
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            android.provider.MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+        }
+        val ratio = minOf(1280f / raw.width, 1280f / raw.height, 1f)
+        Bitmap.createScaledBitmap(raw, (raw.width * ratio).toInt(), (raw.height * ratio).toInt(), true)
+    } catch (_: Exception) {
+        null
     }
 }

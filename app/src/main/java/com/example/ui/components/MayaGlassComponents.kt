@@ -1,11 +1,17 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,10 +32,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -58,7 +69,23 @@ fun MayaGradientBackground(
                         mayaColors.backgroundBottom
                     )
                 )
-            ),
+            )
+            .drawBehind {
+                // Soft ambient radial sheen behind Maya's upper canvas
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            mayaColors.cyanGlow.copy(alpha = if (mayaColors.isLight) 0.12f else 0.16f),
+                            mayaColors.electricBlue.copy(alpha = if (mayaColors.isLight) 0.06f else 0.08f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.5f, size.height * 0.28f),
+                        radius = size.maxDimension * 0.55f
+                    ),
+                    radius = size.maxDimension * 0.55f,
+                    center = Offset(size.width * 0.5f, size.height * 0.28f)
+                )
+            },
         content = content
     )
 }
@@ -73,36 +100,105 @@ fun MayaGlassCard(
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable BoxScope.() -> Unit
 ) {
+    val mayaColors = LocalMayaColors.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (onClick != null && isPressed) 0.978f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "card_press_scale"
+    )
+
     val clickableMod = if (onClick != null) {
         Modifier
             .clip(shape)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick
+            )
     } else {
         Modifier.clip(shape)
     }
 
+    val borderBrush = if (mayaColors.isLight && borderColor == mayaColors.glassBorder) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White,
+                mayaColors.glassBorder
+            )
+        )
+    } else {
+        Brush.verticalGradient(colors = listOf(borderColor, borderColor))
+    }
+
     Box(
         modifier = modifier
+            .scale(pressScale)
             .shadow(
-                elevation = 10.dp,
+                elevation = if (mayaColors.isLight) 10.dp else 10.dp,
                 shape = shape,
-                ambientColor = LocalMayaColors.current.cyanGlow.copy(alpha = 0.2f),
-                spotColor = LocalMayaColors.current.cobaltAccent.copy(alpha = 0.3f)
+                ambientColor = mayaColors.shadowAmbient,
+                spotColor = mayaColors.shadowSpot
             )
             .then(clickableMod)
             .background(
                 brush = Brush.verticalGradient(
-                    colors = listOf(
-                        backgroundColor.copy(alpha = 0.88f),
-                        LocalMayaColors.current.glassSoft.copy(alpha = 0.78f)
-                    )
+                    colors = if (mayaColors.isLight) {
+                        listOf(
+                            backgroundColor,
+                            mayaColors.glassSoft
+                        )
+                    } else {
+                        listOf(
+                            backgroundColor.copy(alpha = 0.88f),
+                            mayaColors.glassSoft.copy(alpha = 0.78f)
+                        )
+                    }
                 ),
                 shape = shape
             )
-            .border(width = 1.dp, color = borderColor, shape = shape)
+            .border(width = 1.dp, brush = borderBrush, shape = shape)
             .padding(contentPadding),
         content = content
     )
+}
+
+@Composable
+fun MayaSoftAccentBadge(
+    icon: ImageVector,
+    accentColor: Color,
+    contentDescription: String? = null,
+    size: Dp = 28.dp,
+    iconSize: Dp = 15.dp
+) {
+    val mayaColors = LocalMayaColors.current
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        accentColor.copy(alpha = if (mayaColors.isLight) 0.16f else 0.22f),
+                        accentColor.copy(alpha = if (mayaColors.isLight) 0.08f else 0.12f)
+                    )
+                )
+            )
+            .border(
+                width = 0.8.dp,
+                color = accentColor.copy(alpha = if (mayaColors.isLight) 0.28f else 0.4f),
+                shape = RoundedCornerShape(10.dp)
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = accentColor,
+            modifier = Modifier.size(iconSize)
+        )
+    }
 }
 
 @Composable
@@ -117,15 +213,25 @@ fun MayaCircleIconButton(
     testTag: String? = null
 ) {
     val mayaColors = LocalMayaColors.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "circle_btn_scale"
+    )
+
     Box(
         modifier = modifier
+            .scale(scale)
             .size(size)
             .minimumInteractiveComponentSize()
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .shadow(
-                elevation = 8.dp,
+                elevation = if (mayaColors.isLight) 8.dp else 8.dp,
                 shape = CircleShape,
-                ambientColor = mayaColors.cyanGlow.copy(alpha = 0.25f)
+                ambientColor = mayaColors.shadowAmbient,
+                spotColor = mayaColors.shadowSpot
             )
             .clip(CircleShape)
             .background(
@@ -136,8 +242,16 @@ fun MayaCircleIconButton(
                     )
                 )
             )
-            .border(1.dp, mayaColors.glassBorder, CircleShape)
-            .clickable(onClick = onClick),
+            .border(
+                width = 1.dp,
+                color = if (mayaColors.isLight) Color.White else mayaColors.glassBorder,
+                shape = CircleShape
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = true),
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -154,6 +268,7 @@ fun MayaCircleIconButton(
                     .size(9.dp)
                     .clip(CircleShape)
                     .background(mayaColors.cyanGlow)
+                    .border(1.dp, mayaColors.glassFill, CircleShape)
             )
         }
     }
@@ -174,8 +289,8 @@ fun MayaNeonPillButton(
         enabled = enabled,
         shape = RoundedCornerShape(50),
         colors = ButtonDefaults.buttonColors(
-            containerColor = mayaColors.cyanGlow,
-            contentColor = Color(0xFF021027),
+            containerColor = if (mayaColors.isLight) mayaColors.cobaltAccent else mayaColors.cyanGlow,
+            contentColor = mayaColors.onAccent,
             disabledContainerColor = mayaColors.glassSoft,
             disabledContentColor = mayaColors.textMuted
         ),
@@ -184,10 +299,10 @@ fun MayaNeonPillButton(
             .minimumInteractiveComponentSize()
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .shadow(
-                elevation = if (enabled) 12.dp else 0.dp,
+                elevation = if (enabled) 10.dp else 0.dp,
                 shape = RoundedCornerShape(50),
-                ambientColor = mayaColors.cyanGlow,
-                spotColor = mayaColors.cyanGlow
+                ambientColor = mayaColors.cyanGlow.copy(alpha = 0.45f),
+                spotColor = mayaColors.cobaltAccent.copy(alpha = 0.45f)
             )
     ) {
         if (icon != null) {
@@ -230,7 +345,7 @@ fun MayaSubscreenHeader(
                 testTag = "back_button"
             )
             Spacer(Modifier.width(12.dp))
-            androidx.compose.foundation.layout.Column {
+            Column {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge,
